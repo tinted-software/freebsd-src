@@ -1148,12 +1148,15 @@ lkpi_lsta_alloc(struct ieee80211vap *vap, const uint8_t mac[IEEE80211_ADDR_LEN],
 	return (lsta);
 
 cleanup:
-	for (; tid >= 0; tid--) {
+	for (tid--; tid >= 0; tid--) {
 		struct lkpi_txq *ltxq;
 
+		if (sta->txq[tid] == NULL)
+			continue;
 		ltxq = TXQ_TO_LTXQ(sta->txq[tid]);
 		LKPI_80211_LTXQ_LOCK_DESTROY(ltxq);
-		free(sta->txq[tid], M_LKPI80211);
+		sta->txq[tid] = NULL;
+		free(ltxq, M_LKPI80211);
 	}
 	free(lsta, M_LKPI80211);
 	return (NULL);
@@ -1162,7 +1165,10 @@ cleanup:
 static void
 lkpi_lsta_free(struct lkpi_sta *lsta, struct ieee80211_node *ni)
 {
+	struct lkpi_hw *lhw;
+	struct ieee80211_sta *sta;
 	struct mbuf *m;
+	int tid;
 
 	if (lsta->added_to_drv)
 		panic("%s: Trying to free an lsta still known to firmware: "
@@ -1171,8 +1177,6 @@ lkpi_lsta_free(struct lkpi_sta *lsta, struct ieee80211_node *ni)
 
 	/* XXX-BZ free resources, ... */
 	IMPROVE();
-
-	/* Drain sta->txq[] */
 
 	LKPI_80211_LSTA_TXQ_LOCK(lsta);
 	lsta->txq_ready = false;
@@ -1196,6 +1200,34 @@ lkpi_lsta_free(struct lkpi_sta *lsta, struct ieee80211_node *ni)
 	KASSERT(mbufq_empty(&lsta->txq), ("%s: lsta %p has txq len %d != 0\n",
 	    __func__, lsta, mbufq_len(&lsta->txq)));
 	LKPI_80211_LSTA_TXQ_LOCK_DESTROY(lsta);
+
+	/* Drain and free sta->txq[]. */
+	sta = LSTA_TO_STA(lsta);
+	lhw = HW_TO_LHW(lsta->hw);
+	for (tid = 0; tid < nitems(sta->txq); tid++) {
+		struct lkpi_txq *ltxq;
+		uint8_t ac;
+
+		if (sta->txq[tid] == NULL)
+			continue;
+		ltxq = TXQ_TO_LTXQ(sta->txq[tid]);
+		ac = ltxq->txq.ac;
+		if (ac < IEEE80211_NUM_ACS) {
+			spin_lock_bh(&lhw->txq_scheduled_lock[ac]);
+			if (ltxq->txq_entry.tqe_prev != NULL) {
+				TAILQ_REMOVE(&lhw->txq_scheduled[ac], ltxq,
+				    txq_entry);
+				TAILQ_ELEM_INIT(ltxq, txq_entry);
+			}
+			spin_unlock_bh(&lhw->txq_scheduled_lock[ac]);
+		}
+		LKPI_80211_LTXQ_LOCK(ltxq);
+		skb_queue_purge(&ltxq->skbq);
+		LKPI_80211_LTXQ_UNLOCK(ltxq);
+		LKPI_80211_LTXQ_LOCK_DESTROY(ltxq);
+		sta->txq[tid] = NULL;
+		free(ltxq, M_LKPI80211);
+	}
 
 	/* Remove lsta from vif; that is done by the state machine.  Should assert it? */
 
@@ -5789,6 +5821,7 @@ lkpi_xmit(struct ieee80211_node *ni, struct mbuf *m,
 {
 	struct lkpi_sta *lsta;
 	int error;
+	bool was_empty;
 
 	lsta = ni->ni_drv_data;
 	LKPI_80211_LSTA_TXQ_LOCK(lsta);
@@ -5808,7 +5841,8 @@ lkpi_xmit(struct ieee80211_node *ni, struct mbuf *m,
 		return (ENETDOWN);
 	}
 
-	/* Queue the packet and enqueue the task to handle it. */
+	/* Queue the packet and enqueue the task if queue was empty. */
+	was_empty = mbufq_empty(&lsta->txq);
 	error = mbufq_enqueue(&lsta->txq, m);
 	if (error != 0) {
 		LKPI_80211_LSTA_TXQ_UNLOCK(lsta);
@@ -5821,7 +5855,8 @@ lkpi_xmit(struct ieee80211_node *ni, struct mbuf *m,
 #endif
 		return (ENETDOWN);
 	}
-	taskqueue_enqueue(taskqueue_thread, &lsta->txq_task);
+	if (was_empty)
+		taskqueue_enqueue(taskqueue_thread, &lsta->txq_task);
 	LKPI_80211_LSTA_TXQ_UNLOCK(lsta);
 
 #ifdef LINUXKPI_DEBUG_80211
@@ -8592,24 +8627,35 @@ skip_device_ts:
 	LKPI_80211_LHW_RXQ_LOCK(lhw);
 	if (lhw->rxq_stopped) {
 		LKPI_80211_LHW_RXQ_UNLOCK(lhw);
+		if (ni != NULL)
+			ieee80211_free_node(ni);
 		m_freem(m);
 		counter_u64_add(ic->ic_ierrors, 1);
 		goto err;
 	}
 
-	error = mbufq_enqueue(&lhw->rxq, m);
-	if (error != 0) {
-		LKPI_80211_LHW_RXQ_UNLOCK(lhw);
-		m_freem(m);
-		counter_u64_add(ic->ic_ierrors, 1);
+	{
+		bool was_empty;
+
+		was_empty = mbufq_empty(&lhw->rxq);
+		error = mbufq_enqueue(&lhw->rxq, m);
+		if (error != 0) {
+			LKPI_80211_LHW_RXQ_UNLOCK(lhw);
+			if (ni != NULL)
+				ieee80211_free_node(ni);
+			m_freem(m);
+			counter_u64_add(ic->ic_ierrors, 1);
 #ifdef LINUXKPI_DEBUG_80211
-		if (linuxkpi_debug_80211 & D80211_TRACE_RX)
-			ic_printf(ni->ni_ic, "%s: mbufq_enqueue failed: %d\n",
-			    __func__, error);
+			if (linuxkpi_debug_80211 & D80211_TRACE_RX)
+				ic_printf(ni->ni_ic,
+				    "%s: mbufq_enqueue failed: %d\n", __func__,
+				    error);
 #endif
-		goto err;
+			goto err;
+		}
+		if (was_empty)
+			taskqueue_enqueue(taskqueue_thread, &lhw->rxq_task);
 	}
-	taskqueue_enqueue(taskqueue_thread, &lhw->rxq_task);
 	LKPI_80211_LHW_RXQ_UNLOCK(lhw);
 
 	IMPROVE();
