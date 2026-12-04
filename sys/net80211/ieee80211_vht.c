@@ -547,8 +547,9 @@ ieee80211_vht_get_vhtcap_ie(struct ieee80211_node *ni,
 	val2 = val1 = _IEEE80211_MASKSHIFT(vap->iv_vht_cap.vht_cap_info,
 	    IEEE80211_VHTCAP_SU_BEAMFORMER_CAPABLE);
 	if (opmode == 1) {
+		/* STA mode - enable it only if AP is SU beamformee capable */
 		val2 = _IEEE80211_MASKSHIFT(ni->ni_vhtcap,
-		    IEEE80211_VHTCAP_SU_BEAMFORMER_CAPABLE);
+		    IEEE80211_VHTCAP_SU_BEAMFORMEE_CAPABLE);
 	}
 	val = MIN(val1, val2);
 	new_vhtcap |= _IEEE80211_SHIFTMASK(val,
@@ -558,71 +559,59 @@ ieee80211_vht_get_vhtcap_ie(struct ieee80211_node *ni,
 	val2 = val1 = _IEEE80211_MASKSHIFT(vap->iv_vht_cap.vht_cap_info,
 	    IEEE80211_VHTCAP_SU_BEAMFORMEE_CAPABLE);
 	if (opmode == 1) {
+		/* STA mode - enable it only if AP is SU beamformer capable */
 		val2 = _IEEE80211_MASKSHIFT(ni->ni_vhtcap,
-		    IEEE80211_VHTCAP_SU_BEAMFORMEE_CAPABLE);
+		    IEEE80211_VHTCAP_SU_BEAMFORMER_CAPABLE);
 	}
 	val = MIN(val1, val2);
 	new_vhtcap |= _IEEE80211_SHIFTMASK(val,
 	    IEEE80211_VHTCAP_SU_BEAMFORMEE_CAPABLE);
 
 	/* Beamformee STS capability - only if SU beamformee capable */
-	val2 = val1 = _IEEE80211_MASKSHIFT(vap->iv_vht_cap.vht_cap_info,
+	val = _IEEE80211_MASKSHIFT(vap->iv_vht_cap.vht_cap_info,
 	    IEEE80211_VHTCAP_BEAMFORMEE_STS_MASK);
-	if (opmode == 1) {
-		val2 = _IEEE80211_MASKSHIFT(ni->ni_vhtcap,
-		    IEEE80211_VHTCAP_BEAMFORMEE_STS_MASK);
-	}
-	val = MIN(val1, val2);
 	if ((new_vhtcap & IEEE80211_VHTCAP_SU_BEAMFORMEE_CAPABLE) == 0)
 		val = 0;
 	new_vhtcap |= _IEEE80211_SHIFTMASK(val,
 	    IEEE80211_VHTCAP_BEAMFORMEE_STS_MASK);
 
 	/* Sounding dimensions - only if SU beamformer capable */
-	val2 = val1 = _IEEE80211_MASKSHIFT(vap->iv_vht_cap.vht_cap_info,
+	val = _IEEE80211_MASKSHIFT(vap->iv_vht_cap.vht_cap_info,
 	    IEEE80211_VHTCAP_SOUNDING_DIMENSIONS_MASK);
-	if (opmode == 1)
-		val2 = _IEEE80211_MASKSHIFT(ni->ni_vhtcap,
-		    IEEE80211_VHTCAP_SOUNDING_DIMENSIONS_MASK);
-	val = MIN(val1, val2);
 	if ((new_vhtcap & IEEE80211_VHTCAP_SU_BEAMFORMER_CAPABLE) == 0)
 		val = 0;
 	new_vhtcap |= _IEEE80211_SHIFTMASK(val,
 	    IEEE80211_VHTCAP_SOUNDING_DIMENSIONS_MASK);
 
 	/*
-	 * MU Beamformer capable - only if SU BFF capable, MU BFF capable
-	 * and STA (not AP)
+	 * MU Beamformer capable - only if SU BFR capable, MU BFR capable
+	 * and AP (not STA).
 	 */
-	val2 = val1 = _IEEE80211_MASKSHIFT(vap->iv_vht_cap.vht_cap_info,
+	val = _IEEE80211_MASKSHIFT(vap->iv_vht_cap.vht_cap_info,
 	    IEEE80211_VHTCAP_MU_BEAMFORMER_CAPABLE);
-	if (opmode == 1)
-		val2 = _IEEE80211_MASKSHIFT(ni->ni_vhtcap,
-		    IEEE80211_VHTCAP_MU_BEAMFORMER_CAPABLE);
-	val = MIN(val1, val2);
 	if ((new_vhtcap & IEEE80211_VHTCAP_SU_BEAMFORMER_CAPABLE) == 0)
 		val = 0;
-	if (opmode != 1)	/* Only enable for STA mode */
+	if (opmode != 0) /* Only enable for AP mode */
 		val = 0;
 	new_vhtcap |= _IEEE80211_SHIFTMASK(val,
-	   IEEE80211_VHTCAP_SU_BEAMFORMER_CAPABLE);
+	    IEEE80211_VHTCAP_MU_BEAMFORMER_CAPABLE);
 
 	/*
 	 * MU Beamformee capable - only if SU BFE capable, MU BFE capable
-	 * and AP (not STA)
+	 * and STA (not AP), and AP is MU BFR capable.
 	 */
 	val2 = val1 = _IEEE80211_MASKSHIFT(vap->iv_vht_cap.vht_cap_info,
 	    IEEE80211_VHTCAP_MU_BEAMFORMEE_CAPABLE);
 	if (opmode == 1)
 		val2 = _IEEE80211_MASKSHIFT(ni->ni_vhtcap,
-		    IEEE80211_VHTCAP_MU_BEAMFORMEE_CAPABLE);
+		    IEEE80211_VHTCAP_MU_BEAMFORMER_CAPABLE);
 	val = MIN(val1, val2);
 	if ((new_vhtcap & IEEE80211_VHTCAP_SU_BEAMFORMEE_CAPABLE) == 0)
 		val = 0;
-	if (opmode != 0)	/* Only enable for AP mode */
+	if (opmode != 1) /* Only enable for STA mode */
 		val = 0;
 	new_vhtcap |= _IEEE80211_SHIFTMASK(val,
-	   IEEE80211_VHTCAP_SU_BEAMFORMEE_CAPABLE);
+	    IEEE80211_VHTCAP_MU_BEAMFORMEE_CAPABLE);
 
 	/* VHT TXOP PS */
 	val2 = val1 = _IEEE80211_MASKSHIFT(vap->iv_vht_cap.vht_cap_info,
