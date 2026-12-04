@@ -7005,12 +7005,13 @@ lkpi_ic_getradiocaps_ht(struct ieee80211com *ic, struct ieee80211_hw *hw,
 	/* Then deal with the other flags. */
 	if (ieee80211_hw_check(hw, AMPDU_AGGREGATION))
 		ic->ic_htcaps |= IEEE80211_HTC_AMPDU;
+	if (ieee80211_hw_check(hw, SUPPORTS_AMSDU_IN_AMPDU))
+		ic->ic_htcaps |= IEEE80211_HTC_RX_AMSDU_AMPDU;
 #ifdef __notyet__
 	if (ieee80211_hw_check(hw, TX_AMSDU))
 		ic->ic_htcaps |= IEEE80211_HTC_AMSDU;
 	if (ieee80211_hw_check(hw, SUPPORTS_AMSDU_IN_AMPDU))
-		ic->ic_htcaps |= (IEEE80211_HTC_RX_AMSDU_AMPDU |
-		    IEEE80211_HTC_TX_AMSDU_AMPDU);
+		ic->ic_htcaps |= IEEE80211_HTC_TX_AMSDU_AMPDU;
 #endif
 
 	IMPROVE("PS, ampdu_*, ht_cap.mcs.tx_params, ...");
